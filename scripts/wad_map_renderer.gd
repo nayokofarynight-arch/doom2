@@ -60,8 +60,8 @@ func _draw() -> void:
 
 		var start_point := _to_screen(vertices[start_index], map_center, screen_center, zoom)
 		var end_point := _to_screen(vertices[end_index], map_center, screen_center, zoom)
-		var back_side: int = linedef.get("back_sidedef", 65535)
-		var color := two_sided_wall_color if back_side != 65535 else wall_color
+		var back_side: int = linedef.get("back_sidedef", -1)
+		var color := two_sided_wall_color if back_side >= 0 else wall_color
 		draw_line(start_point, end_point, color, line_width, true)
 
 	if show_things:
