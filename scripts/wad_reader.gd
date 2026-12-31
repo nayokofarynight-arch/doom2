@@ -196,7 +196,7 @@ func load_map(map_name: String) -> Dictionary:
 		return {}
 
 	var map_lumps := _collect_map_lumps(map_index)
-	for required in ["THINGS", "LINEDEFS", "SIDEDEFS", "VERTEXES", "SECTORS"]:
+	for required in ["THINGS", "LINEDEFS", "SIDEDEFS", "VERTEXES", "SEGS", "SSECTORS", "NODES", "SECTORS", "REJECT", "BLOCKMAP"]:
 		if not map_lumps.has(required):
 			push_error("WadReader: mapa %s não possui o lump %s." % [target, required])
 			return {}
@@ -405,9 +405,9 @@ func _parse_segs(info: Dictionary, output: Dictionary) -> void:
 			"start": data.decode_u16(offset),
 			"end": data.decode_u16(offset + 2),
 			"angle": data.decode_u16(offset + 4),
-			"linedef": data.decode_s16(offset + 6),
-			"side": data.decode_s16(offset + 8),
-			"offset": data.decode_s16(offset + 10)
+			"linedef": data.decode_u16(offset + 6),
+			"side": data.decode_u16(offset + 8),
+			"offset": data.decode_u16(offset + 10)
 		})
 
 
