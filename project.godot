@@ -10,6 +10,8 @@ config_version=5
 
 [application]
 
+run/main_scene="res://scenes/wad_map_viewer.tscn"
+
 config/name="doom"
 config/features=PackedStringArray("4.5", "Forward Plus")
 config/icon="res://icon.svg"
