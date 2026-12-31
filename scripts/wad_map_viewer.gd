@@ -40,8 +40,15 @@ func _load_map() -> void:
 		"WAD carregado: ", wad_path,
 		" | mapa: ", loaded_map.get("name", ""),
 		" | vértices: ", loaded_map.get("vertices", PackedVector2Array()).size(),
-		" | linedefs: ", loaded_map.get("linedefs", []).size()
+		" | linedefs: ", loaded_map.get("linedefs", []).size(),
+		" | setores: ", loaded_map.get("sectors", []).size(),
+		" | things: ", loaded_map.get("things", []).size(),
+		" | segs: ", loaded_map.get("segs", []).size(),
+		" | nós BSP: ", loaded_map.get("nodes", []).size(),
+		" | válido: ", loaded_map.get("validation", {}).get("valid", false)
 	)
+	for warning in loaded_map.get("validation", {}).get("warnings", []):
+		push_warning("WadMapViewer: " + str(warning))
 
 
 func _exit_tree() -> void:
