@@ -236,7 +236,18 @@ func load_map(map_name: String) -> Dictionary:
 	if map_lumps.has("REJECT"):
 		map_data["reject"] = _read_lump(map_lumps["REJECT"])
 
+	_resolve_subsector_sectors(map_data)
 	_validate_map(map_data)
+	map_data["counts"] = {
+		"vertices": map_data["vertices"].size(),
+		"linedefs": map_data["linedefs"].size(),
+		"sidedefs": map_data["sidedefs"].size(),
+		"sectors": map_data["sectors"].size(),
+		"things": map_data["things"].size(),
+		"segs": map_data["segs"].size(),
+		"ssectors": map_data["ssectors"].size(),
+		"nodes": map_data["nodes"].size()
+	}
 	return map_data
 
 
@@ -356,7 +367,7 @@ func _parse_linedefs(info: Dictionary, is_hexen: bool, output: Dictionary) -> vo
 				"end": data.decode_u16(offset + 2),
 				"flags": data.decode_u16(offset + 4),
 				"special": data.decode_u16(offset + 6),
-				"tag": data.decode_u16(offset + 8),
+				"tag": data.decode_s16(offset + 8),
 				"front_sidedef": data.decode_s16(offset + 10),
 				"back_sidedef": data.decode_s16(offset + 12)
 			})
@@ -450,7 +461,11 @@ func _parse_nodes(info: Dictionary, output: Dictionary) -> void:
 			"right_bbox": right_box,
 			"left_bbox": left_box,
 			"right_child": data.decode_u16(offset + 24),
-			"left_child": data.decode_u16(offset + 26)
+			"left_child": data.decode_u16(offset + 26),
+			"right_is_subsector": (data.decode_u16(offset + 24) & 0x8000) != 0,
+			"left_is_subsector": (data.decode_u16(offset + 26) & 0x8000) != 0,
+			"right_child_index": data.decode_u16(offset + 24) & 0x7FFF,
+			"left_child_index": data.decode_u16(offset + 26) & 0x7FFF
 		})
 
 
@@ -499,6 +514,27 @@ func _parse_blockmap(info: Dictionary, output: Dictionary) -> void:
 	}
 
 
+func _resolve_subsector_sectors(data: Dictionary) -> void:
+	var segs: Array = data["segs"]
+	var linedefs: Array = data["linedefs"]
+	var sidedefs: Array = data["sidedefs"]
+	for i in range(data["ssectors"].size()):
+		var subsector: Dictionary = data["ssectors"][i]
+		var first_seg: int = subsector["first"]
+		var seg_count: int = subsector["count"]
+		var resolved_sector := -1
+		if seg_count > 0 and first_seg < segs.size():
+			var seg: Dictionary = segs[first_seg]
+			var line_index: int = seg["linedef"]
+			if line_index >= 0 and line_index < linedefs.size():
+				var line: Dictionary = linedefs[line_index]
+				var side_index: int = line["front_sidedef"] if seg["side"] == 0 else line["back_sidedef"]
+				if side_index >= 0 and side_index < sidedefs.size():
+					resolved_sector = sidedefs[side_index]["sector"]
+		subsector["sector"] = resolved_sector
+		data["ssectors"][i] = subsector
+
+
 func _validate_map(data: Dictionary) -> void:
 	var warnings: Array = data["validation"]["warnings"]
 	var vertices: PackedVector2Array = data["vertices"]
@@ -533,6 +569,28 @@ func _validate_map(data: Dictionary) -> void:
 		var sub: Dictionary = ssectors[i]
 		if sub["first"] + sub["count"] > segs.size():
 			warnings.append("SSECTORS[%d] ultrapassa o conjunto de SEGS." % i)
+		if sub.get("sector", -1) < 0 or sub.get("sector", -1) >= sectors.size():
+			warnings.append("SSECTORS[%d] não pôde ser associado a um setor." % i)
+
+	for i in range(data["nodes"].size()):
+		var node: Dictionary = data["nodes"][i]
+		if node["right_is_subsector"]:
+			if node["right_child_index"] >= ssectors.size():
+				warnings.append("NODES[%d] referencia subsector direito inexistente." % i)
+		elif node["right_child_index"] >= data["nodes"].size():
+			warnings.append("NODES[%d] referencia nó direito inexistente." % i)
+		if node["left_is_subsector"]:
+			if node["left_child_index"] >= ssectors.size():
+				warnings.append("NODES[%d] referencia subsector esquerdo inexistente." % i)
+		elif node["left_child_index"] >= data["nodes"].size():
+			warnings.append("NODES[%d] referencia nó esquerdo inexistente." % i)
+
+	var blockmap: Dictionary = data["blockmap"]
+	for cell in blockmap.get("cells", []):
+		for line_index in cell:
+			if line_index >= linedefs.size():
+				warnings.append("BLOCKMAP referencia linedef inexistente.")
+				break
 
 	data["validation"]["valid"] = warnings.is_empty()
 
