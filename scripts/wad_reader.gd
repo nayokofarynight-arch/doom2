@@ -46,8 +46,13 @@ func open_wad(path: String) -> bool:
 	var directory_offset := header.decode_s32(8)
 	var file_length := _file.get_length()
 
-	if num_lumps < 0 or directory_offset < 0:
-		push_error("WadReader: diretório WAD contém valores negativos.")
+	if num_lumps < 0 or directory_offset < WAD_HEADER_SIZE:
+		push_error("WadReader: cabeçalho contém contagem ou posição de diretório inválida.")
+		close_wad()
+		return false
+
+	if directory_offset > file_length or num_lumps > int((file_length - directory_offset) / DIRECTORY_ENTRY_SIZE):
+		push_error("WadReader: diretório WAD está fora dos limites do arquivo.")
 		close_wad()
 		return false
 
@@ -104,6 +109,32 @@ func is_open() -> bool:
 
 func get_wad_type() -> String:
 	return _wad_type
+
+
+func get_wad_path() -> String:
+	return _wad_path
+
+
+func get_lump_count() -> int:
+	return _lumps.size()
+
+
+func get_lump_info(index: int) -> Dictionary:
+	if index < 0 or index >= _lumps.size():
+		return {}
+	return _lumps[index].duplicate()
+
+
+func read_lump(name: String, occurrence: int = 0) -> PackedByteArray:
+	var wanted := name.strip_edges().to_upper()
+	var found := 0
+	for lump in _lumps:
+		if lump["name"] != wanted:
+			continue
+		if found == occurrence:
+			return _read_lump(lump)
+		found += 1
+	return PackedByteArray()
 
 
 func get_lump_names() -> PackedStringArray:
@@ -182,7 +213,10 @@ func load_map(map_name: String) -> Dictionary:
 		"things": [],
 		"segs": [],
 		"ssectors": [],
-		"nodes": []
+		"nodes": [],
+		"blockmap": {},
+		"reject": PackedByteArray(),
+		"validation": {"valid": true, "warnings": []}
 	}
 
 	_parse_vertices(map_lumps["VERTEXES"], map_data)
@@ -197,7 +231,12 @@ func load_map(map_name: String) -> Dictionary:
 		_parse_ssectors(map_lumps["SSECTORS"], map_data)
 	if map_lumps.has("NODES"):
 		_parse_nodes(map_lumps["NODES"], map_data)
+	if map_lumps.has("BLOCKMAP"):
+		_parse_blockmap(map_lumps["BLOCKMAP"], map_data)
+	if map_lumps.has("REJECT"):
+		map_data["reject"] = _read_lump(map_lumps["REJECT"])
 
+	_validate_map(map_data)
 	return map_data
 
 
@@ -272,7 +311,7 @@ func _parse_sectors(info: Dictionary, output: Dictionary) -> void:
 			"ceil_tex": _decode_name(data, offset + 12),
 			"light": data.decode_s16(offset + 20),
 			"special": data.decode_u16(offset + 22),
-			"tag": data.decode_u16(offset + 24)
+			"tag": data.decode_s16(offset + 24)
 		})
 
 
@@ -287,7 +326,7 @@ func _parse_sidedefs(info: Dictionary, output: Dictionary) -> void:
 			"upper_tex": _decode_name(data, offset + 4),
 			"lower_tex": _decode_name(data, offset + 12),
 			"mid_tex": _decode_name(data, offset + 20),
-			"sector": data.decode_u16(offset + 28)
+			"sector": data.decode_s16(offset + 28)
 		})
 
 
@@ -308,8 +347,8 @@ func _parse_linedefs(info: Dictionary, is_hexen: bool, output: Dictionary) -> vo
 				"flags": data.decode_u16(offset + 4),
 				"special": data.decode_u8(offset + 6),
 				"args": args,
-				"front_sidedef": data.decode_u16(offset + 12),
-				"back_sidedef": data.decode_u16(offset + 14)
+				"front_sidedef": data.decode_s16(offset + 12),
+				"back_sidedef": data.decode_s16(offset + 14)
 			})
 		else:
 			output["linedefs"].append({
@@ -318,8 +357,8 @@ func _parse_linedefs(info: Dictionary, is_hexen: bool, output: Dictionary) -> vo
 				"flags": data.decode_u16(offset + 4),
 				"special": data.decode_u16(offset + 6),
 				"tag": data.decode_u16(offset + 8),
-				"front_sidedef": data.decode_u16(offset + 10),
-				"back_sidedef": data.decode_u16(offset + 12)
+				"front_sidedef": data.decode_s16(offset + 10),
+				"back_sidedef": data.decode_s16(offset + 12)
 			})
 
 
@@ -366,9 +405,9 @@ func _parse_segs(info: Dictionary, output: Dictionary) -> void:
 			"start": data.decode_u16(offset),
 			"end": data.decode_u16(offset + 2),
 			"angle": data.decode_u16(offset + 4),
-			"linedef": data.decode_u16(offset + 6),
-			"side": data.decode_u16(offset + 8),
-			"offset": data.decode_u16(offset + 10)
+			"linedef": data.decode_s16(offset + 6),
+			"side": data.decode_s16(offset + 8),
+			"offset": data.decode_s16(offset + 10)
 		})
 
 
@@ -390,6 +429,7 @@ func _parse_nodes(info: Dictionary, output: Dictionary) -> void:
 		if signature in ["XNOD", "ZNOD", "XGLN", "ZGLN"]:
 			output["nodes_format"] = signature
 			output["nodes_supported"] = false
+			output["validation"]["warnings"].append("NODES usa nós estendidos %s; decodificação ainda não implementada." % signature)
 			return
 
 	if not _has_record_size(data, 28, "NODES"):
@@ -397,14 +437,104 @@ func _parse_nodes(info: Dictionary, output: Dictionary) -> void:
 
 	output["nodes_supported"] = true
 	for offset in range(0, data.size(), 28):
+		var right_box := PackedInt32Array()
+		var left_box := PackedInt32Array()
+		for i in range(4):
+			right_box.append(data.decode_s16(offset + 8 + i * 2))
+			left_box.append(data.decode_s16(offset + 16 + i * 2))
 		output["nodes"].append({
 			"x": float(data.decode_s16(offset)),
 			"y": float(data.decode_s16(offset + 2)),
 			"dx": float(data.decode_s16(offset + 4)),
 			"dy": float(data.decode_s16(offset + 6)),
+			"right_bbox": right_box,
+			"left_bbox": left_box,
 			"right_child": data.decode_u16(offset + 24),
 			"left_child": data.decode_u16(offset + 26)
 		})
+
+
+func _parse_blockmap(info: Dictionary, output: Dictionary) -> void:
+	var data := _read_lump(info)
+	if data.size() < 8 or data.size() % 2 != 0:
+		output["validation"]["warnings"].append("BLOCKMAP possui tamanho inválido.")
+		return
+
+	var origin := Vector2(data.decode_s16(0), -data.decode_s16(2))
+	var width := data.decode_u16(4)
+	var height := data.decode_u16(6)
+	var cell_count := width * height
+	if width == 0 or height == 0 or 8 + cell_count * 2 > data.size():
+		output["validation"]["warnings"].append("Cabeçalho ou tabela de offsets do BLOCKMAP inválida.")
+		return
+
+	var cells: Array = []
+	for cell_index in range(cell_count):
+		var word_offset := data.decode_u16(8 + cell_index * 2)
+		var byte_offset := word_offset * 2
+		var line_indices: Array[int] = []
+		if byte_offset < 8 + cell_count * 2 or byte_offset + 2 > data.size():
+			output["validation"]["warnings"].append("BLOCKMAP contém offset de célula fora do lump.")
+			cells.append(line_indices)
+			continue
+
+		var cursor := byte_offset + 2 # Cada lista começa com uma palavra dummy.
+		var terminated := false
+		while cursor + 2 <= data.size():
+			var line_index := data.decode_u16(cursor)
+			cursor += 2
+			if line_index == 65535:
+				terminated = true
+				break
+			line_indices.append(line_index)
+		if not terminated:
+			output["validation"]["warnings"].append("Lista de BLOCKMAP sem terminador 0xFFFF.")
+		cells.append(line_indices)
+
+	output["blockmap"] = {
+		"origin": origin,
+		"width": width,
+		"height": height,
+		"cells": cells
+	}
+
+
+func _validate_map(data: Dictionary) -> void:
+	var warnings: Array = data["validation"]["warnings"]
+	var vertices: PackedVector2Array = data["vertices"]
+	var sidedefs: Array = data["sidedefs"]
+	var sectors: Array = data["sectors"]
+	var linedefs: Array = data["linedefs"]
+	var segs: Array = data["segs"]
+	var ssectors: Array = data["ssectors"]
+
+	for i in range(linedefs.size()):
+		var line: Dictionary = linedefs[i]
+		if line["start"] >= vertices.size() or line["end"] >= vertices.size():
+			warnings.append("LINEDEFS[%d] referencia vértice inexistente." % i)
+		if line["front_sidedef"] < 0 or line["front_sidedef"] >= sidedefs.size():
+			warnings.append("LINEDEFS[%d] possui sidedef frontal inválido." % i)
+		if line["back_sidedef"] != -1 and (line["back_sidedef"] < 0 or line["back_sidedef"] >= sidedefs.size()):
+			warnings.append("LINEDEFS[%d] possui sidedef traseiro inválido." % i)
+
+	for i in range(sidedefs.size()):
+		var side: Dictionary = sidedefs[i]
+		if side["sector"] < 0 or side["sector"] >= sectors.size():
+			warnings.append("SIDEDEFS[%d] referencia setor inexistente." % i)
+
+	for i in range(segs.size()):
+		var seg: Dictionary = segs[i]
+		if seg["start"] >= vertices.size() or seg["end"] >= vertices.size():
+			warnings.append("SEGS[%d] referencia vértice inexistente." % i)
+		if seg["linedef"] < 0 or seg["linedef"] >= linedefs.size():
+			warnings.append("SEGS[%d] referencia linedef inexistente." % i)
+
+	for i in range(ssectors.size()):
+		var sub: Dictionary = ssectors[i]
+		if sub["first"] + sub["count"] > segs.size():
+			warnings.append("SSECTORS[%d] ultrapassa o conjunto de SEGS." % i)
+
+	data["validation"]["valid"] = warnings.is_empty()
 
 
 func _decode_name(data: PackedByteArray, offset: int) -> String:
