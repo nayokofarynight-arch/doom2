@@ -202,6 +202,16 @@ func load_map(map_name: String) -> Dictionary:
 			return {}
 
 	var is_hexen := map_lumps.has("BEHAVIOR")
+	var record_sizes := {
+		"THINGS": 20 if is_hexen else 10,
+		"LINEDEFS": 16 if is_hexen else 14,
+		"SIDEDEFS": 30,
+		"VERTEXES": 4,
+		"SEGS": 12,
+		"SSECTORS": 4,
+		"NODES": 28,
+		"SECTORS": 26
+	}
 	var map_data := {
 		"name": target,
 		"format": "hexen" if is_hexen else "doom",
@@ -218,6 +228,14 @@ func load_map(map_name: String) -> Dictionary:
 		"reject": PackedByteArray(),
 		"validation": {"valid": true, "warnings": []}
 	}
+
+	for lump_name in record_sizes:
+		var lump_size: int = map_lumps[lump_name]["size"]
+		var expected_size: int = record_sizes[lump_name]
+		if lump_size % expected_size != 0:
+			map_data["validation"]["warnings"].append(
+				"%s possui %d bytes; tamanho de registro esperado: múltiplo de %d." % [lump_name, lump_size, expected_size]
+			)
 
 	_parse_vertices(map_lumps["VERTEXES"], map_data)
 	_parse_sectors(map_lumps["SECTORS"], map_data)
