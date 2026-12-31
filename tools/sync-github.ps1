@@ -3,7 +3,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$ProjectPath = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ProjectPath = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $TaskName = "Doom2-GitHub-Sync"
 $ExpectedRemote = "https://github.com/nayokofarynight-arch/doom2.git"
 
